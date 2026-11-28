@@ -174,7 +174,10 @@ class PlatformManager {
             "java_21"               : ["rt.jar"],
             "java_22"               : ["rt.jar"],
             "java_23"               : ["rt.jar"],
+            "java_24"               : ["rt.jar"],
             "java_25"               : ["rt.jar"],
+            "java_26"               : ["rt.jar"],
+            "java_27"               : ["rt.jar"],
             // Android compiled from sources
             "android_22_fulljars"   : androidTree3,
             "android_25_fulljars"   : androidTree4,

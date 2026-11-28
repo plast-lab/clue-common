@@ -6,7 +6,7 @@ plugins {
     id 'com.jfrog.artifactory' version '6.0.4'
 }
 
-project.group = 'org.clyze'
+project.group = 'com.github.plast-lab'
 
 wrapper {
     gradleVersion = '9.3.1'
