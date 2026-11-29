@@ -144,6 +144,8 @@ class PlatformManager {
             "java_8"                : ["rt.jar", "jce.jar", "jsse.jar"],
             "java_8_debug"          : ["rt.jar", "jce.jar", "jsse.jar"],
             "java_8_mini"           : ["rt.jar", "jce.jar", "jsse.jar"],
+            // Oracle's JDK 8 (1.8.0_202), with its Oracle-only classes (com.sun.image.codec.jpeg, ...)
+            "java_8_oracle"         : ["rt.jar", "jce.jar", "jsse.jar"],
             "java_8_sound-modulo"   : ["rt.jar", "jce.jar", "jsse.jar"],
             "java_9"                : ["rt.jar"],
             "java_10"               : ["rt.jar"],
