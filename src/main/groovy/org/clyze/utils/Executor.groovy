@@ -38,9 +38,13 @@ class Executor {
 		String command = invo.command.join(" ")
 
 		def executorService = Executors.newSingleThreadExecutor()
-		// Add a shutdown hook in case the JVM terminates during the execution of the process
+		// Add a shutdown hook in case the JVM terminates during the execution of the process.
+		// The descendants go first: once the process itself is destroyed, its children are
+		// reparented to init and can no longer be found through it (e.g. the C++ compiler
+		// that a Souffle compilation forks would survive the JVM).
 		def shutdownActions = {
 			log.debug "Destroying process: $command"
+			process.descendants().forEach { ProcessHandle ph -> ph.destroyForcibly() }
 			process.destroyForcibly()
 			log.debug "Process destroyed: $command"
 			executorService.shutdownNow()
@@ -83,11 +87,17 @@ class Executor {
 				throw new RuntimeException("Command exited with non-zero status:\n $command")
 
 		} catch (e) {
-			Runtime.runtime.removeShutdownHook(shutdownThread)
 			shutdownActions.call()
 			throw e
 		} finally {
 			executorService.shutdown()
+			// The process has ended (or was destroyed above), so the hook is no longer
+			// needed; without this, one dead hook thread per command stays registered for
+			// the JVM's lifetime. Hooks cannot be removed while the JVM is shutting down,
+			// in which case the registered hook does the work anyway.
+			try {
+				Runtime.runtime.removeShutdownHook(shutdownThread)
+			} catch (IllegalStateException ignored) { }
 		}
 		return this
 	}
