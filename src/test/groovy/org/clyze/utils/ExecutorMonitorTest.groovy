@@ -1,0 +1,37 @@
+package org.clyze.utils
+
+import spock.lang.IgnoreIf
+import spock.lang.Specification
+
+@IgnoreIf({ !OS.linux })
+class ExecutorMonitorTest extends Specification {
+
+	def "Monitoring writes samples and reports the wrapped process, not the wrapper"() {
+		given:
+		File dir = File.createTempDir("executor-monitor", "")
+		def seen = []
+		def executor = new Executor(dir, System.getenv())
+		// "env" is the wrapper; sleep (with a larger footprint than env) is the real work.
+		// sh forks a child (it is not the last command), so the tree has wrapper + child.
+		executor.enableMonitor(100, { Map v -> seen << v })
+
+		when:
+		executor.execute(["sh", "-c", "sleep 2; true"])
+
+		then:
+		// The sampler thread is asynchronous and closes the file when it notices the process ended.
+		def lines = []
+		for (int i = 0; i < 50 && lines.size() < 2; i++) {
+			Thread.sleep(100)
+			lines = new File(dir, "monitoring.txt").readLines()
+		}
+		lines[0] == "100"
+		lines.size() > 1
+		new File(dir, "monitoring.latest.txt").exists()
+		!seen.isEmpty()
+		seen.any { it.COMMAND == "sleep" }
+
+		cleanup:
+		dir.deleteDir()
+	}
+}
