@@ -136,15 +136,31 @@ class Executor {
 		}
 	}
 
+	// procps "top -p" accepts at most 20 pids.
+	private static final int MAX_SAMPLED_PIDS = 20
+
 	/**
-	 * Returns the pids to sample: the process itself plus all its current
+	 * Returns the pids to sample: the process itself plus its current
 	 * descendants. The process may be a wrapper (e.g., "time" or "timeout")
-	 * around the command that actually does the work.
+	 * around the command that actually does the work. If there are too many
+	 * descendants for "top", the ones with the largest resident memory are kept.
 	 */
 	private static List<Long> processTreePids(Process process) {
-		List<Long> pids = [process.pid()]
-		process.toHandle().descendants().each { ProcessHandle h -> pids << h.pid() }
-		return pids
+		List<Long> descendants = process.toHandle().descendants().collect { ProcessHandle h -> h.pid() }
+		int room = MAX_SAMPLED_PIDS - 1
+		if (descendants.size() > room) {
+			// Rank by resident pages (2nd field of /proc/<pid>/statm); unreadable counts as 0.
+			Map<Long, Long> rss = [:]
+			descendants.each { Long p ->
+				try {
+					rss[p] = new File("/proc/$p/statm").text.trim().split()[1].toLong()
+				} catch (Exception ignored) {
+					rss[p] = 0L
+				}
+			}
+			descendants = descendants.sort(false) { Long p -> -rss[p] }.take(room)
+		}
+		return [process.pid()] + descendants
 	}
 
 	private static double toMB(String res) {

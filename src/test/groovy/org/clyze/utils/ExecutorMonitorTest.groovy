@@ -34,4 +34,25 @@ class ExecutorMonitorTest extends Specification {
 		cleanup:
 		dir.deleteDir()
 	}
+
+	def "Monitoring works when the process tree has more children than top accepts"() {
+		given:
+		File dir = File.createTempDir("executor-monitor", "")
+		def executor = new Executor(dir, System.getenv())
+		executor.enableMonitor(100, null)
+
+		when:
+		executor.execute(["sh", "-c", "for i in \$(seq 25); do sleep 3 & done; wait"])
+
+		then:
+		def lines = []
+		for (int i = 0; i < 50 && lines.size() < 2; i++) {
+			Thread.sleep(100)
+			lines = new File(dir, "monitoring.txt").readLines()
+		}
+		lines.size() > 1
+
+		cleanup:
+		dir.deleteDir()
+	}
 }
