@@ -129,6 +129,8 @@ class Executor {
 	void doSampling(Process process) {
 		try {
 			sample(process)
+		} catch (InterruptedException ignored) {
+			// Executor shut down (process ended or was destroyed): stop quietly.
 		} catch (Throwable t) {
 			// The sampling task runs in an executor whose Future is never read,
 			// so report failures here or they are lost.

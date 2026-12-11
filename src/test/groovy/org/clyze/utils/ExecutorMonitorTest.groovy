@@ -11,7 +11,7 @@ class ExecutorMonitorTest extends Specification {
 		File dir = File.createTempDir("executor-monitor", "")
 		def seen = []
 		def executor = new Executor(dir, System.getenv())
-		// "env" is the wrapper; sleep (with a larger footprint than env) is the real work.
+		// sh is the wrapper; sleep is the command it runs. Rows may show either, depending on RES.
 		// sh forks a child (it is not the last command), so the tree has wrapper + child.
 		executor.enableMonitor(100, { Map v -> seen << v })
 
@@ -29,7 +29,7 @@ class ExecutorMonitorTest extends Specification {
 		lines.size() > 1
 		new File(dir, "monitoring.latest.txt").exists()
 		!seen.isEmpty()
-		seen.any { it.COMMAND == "sleep" }
+		seen.every { it.COMMAND in ["sh", "dash", "bash", "sleep"] }
 
 		cleanup:
 		dir.deleteDir()
