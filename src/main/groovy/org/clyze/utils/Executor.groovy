@@ -127,56 +127,95 @@ class Executor {
 	}
 
 	void doSampling(Process process) {
-		// Get PID via "reflection" hack (Java 8) or via pid() method (Java 9+).
-		long pid
-		if (JHelper.java9Plus()) {
-			def meth = process.class.getDeclaredMethod("pid")
-			pid = meth.invoke(process) as long
-		} else {
-			def fld = process.class.getDeclaredField("pid")
-			fld.setAccessible(true)
-			pid = fld.get(process) as int
+		try {
+			sample(process)
+		} catch (InterruptedException ignored) {
+			// Executor shut down (process ended or was destroyed): stop quietly.
+		} catch (Throwable t) {
+			// The sampling task runs in an executor whose Future is never read,
+			// so report failures here or they are lost.
+			log.warn "Process monitoring failed: ${t.message ?: t}", t
 		}
+	}
 
+	// procps "top -p" accepts at most 20 pids.
+	private static final int MAX_SAMPLED_PIDS = 20
 
+	/**
+	 * Returns the pids to sample: the process itself plus its current
+	 * descendants. The process may be a wrapper (e.g., "time" or "timeout")
+	 * around the command that actually does the work. If there are too many
+	 * descendants for "top", the ones with the largest resident memory are kept.
+	 */
+	private static List<Long> processTreePids(Process process) {
+		List<Long> descendants = process.toHandle().descendants().collect { ProcessHandle h -> h.pid() }
+		int room = MAX_SAMPLED_PIDS - 1
+		if (descendants.size() > room) {
+			// Rank by resident pages (2nd field of /proc/<pid>/statm); unreadable counts as 0.
+			Map<Long, Long> rss = [:]
+			descendants.each { Long p ->
+				try {
+					rss[p] = new File("/proc/$p/statm").text.trim().split()[1].toLong()
+				} catch (Exception ignored) {
+					rss[p] = 0L
+				}
+			}
+			descendants = descendants.sort(false) { Long p -> -rss[p] }.take(room)
+		}
+		return [process.pid()] + descendants
+	}
+
+	private static double toMB(String res) {
+		// If RES ends with "g" it's measured in GB, with "t" in TB, with "m" in MB, otherwise in KB. Convert to MB.
+		if (res.endsWith("g")) return res[0..-2].toDouble() * 1024
+		else if (res.endsWith("t")) return res[0..-2].toDouble() * 1024 * 1024
+		else if (res.endsWith("m")) return res[0..-2].toDouble()
+		else return res.toDouble() / 1024
+	}
+
+	private void sample(Process process) {
 		def monitorFile = new File(currWorkingDir, "monitoring.txt")
 		def monitorFileLatest = new File(currWorkingDir, "monitoring.latest.txt")
 		log.info "Runtime info monitored in $monitorFile.absolutePath (& $monitorFileLatest.absolutePath)"
 		monitorFile.withWriter { writer ->
 			writer.writeLine "$monitoringInterval"
 			while (process.alive) {
-				startProcess("top -b -n 1 -p $pid".split().toList()).inputStream.newReader().withReader { reader ->
-					// If pid is still valid (e.g. process has not ended) the last line has the actual information
-					def lastLine = reader.readLines().last()
-					if (lastLine.startsWith(pid as String)) {
-						def parts = lastLine.split()
-						def values = [
-								"PID"      : parts[0],
-								"USER"     : parts[1],
-								"PR"       : parts[2],
-								"NI"       : parts[3],
-								"VIRT"     : parts[4],
-								"RES"      : parts[5],
-								"SHR"      : parts[6],
-								"S"        : parts[7],
-								"CPU_PER"  : parts[8],
-								"MEM_PER"  : parts[9],
-								"TIME_PLUS": parts[10],
-								"COMMAND"  : parts[11]
-						]
-
-						// If RES ends with "g" it's measured in GB, with "t" in TB, with "m" in MB, otherwise in KB. Convert to MB.
-						if (values.RES.endsWith("g")) values.RES = values.RES[0..-2].toDouble() * 1024
-						else if (values.RES.endsWith("t")) values.RES = values.RES[0..-2].toDouble() * 1024 * 1024
-						else if (values.RES.endsWith("m")) values.RES = values.RES[0..-2].toDouble()
-						else values.RES = values.RES.toDouble() / 1024
-						def info = "${values.PID}\t${values.RES.toLong()}MB\t${values.CPU_PER.toDouble()}\t${values.COMMAND}"
-
+				// Sample the whole process tree and report the member with the largest
+				// resident memory, so that wrappers (time, timeout, chpst) do not hide
+				// the real process. For a single process this is that process.
+				List<Long> pids = processTreePids(process)
+				startProcess(["top", "-b", "-n", "1", "-p", pids.join(",")]).inputStream.newReader().withReader { reader ->
+					Map<String, Object> best = null
+					reader.readLines().each { String line ->
+						def parts = line.trim().split()
+						// Only process rows (not headers) whose first field is one of the sampled pids.
+						if (parts.length >= 12 && parts[0].isLong() && pids.contains(parts[0] as long)) {
+							Map<String, Object> values = [
+									"PID"      : parts[0],
+									"USER"     : parts[1],
+									"PR"       : parts[2],
+									"NI"       : parts[3],
+									"VIRT"     : parts[4],
+									"RES"      : parts[5],
+									"SHR"      : parts[6],
+									"S"        : parts[7],
+									"CPU_PER"  : parts[8],
+									"MEM_PER"  : parts[9],
+									"TIME_PLUS": parts[10],
+									"COMMAND"  : parts[11]
+							]
+							values.RES = toMB(values.RES as String)
+							if (best == null || (values.RES as double) >= (best.RES as double))
+								best = values
+						}
+					}
+					if (best != null) {
+						def info = "${best.PID}\t${(best.RES as double).toLong()}MB\t${(best.CPU_PER as String).toDouble()}\t${best.COMMAND}"
 						writer.writeLine info
 						// Delete previous contents
 						monitorFileLatest.withWriter { it.writeLine info }
 
-						monitorClosure?.call values
+						monitorClosure?.call best
 					}
 					null
 				}
